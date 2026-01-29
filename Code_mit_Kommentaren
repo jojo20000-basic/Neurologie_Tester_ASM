@@ -1,0 +1,575 @@
+    .cdecls C,LIST,"msp430.h"
+    .include lib.include
+
+_main   init
+
+; RAM VARIABLEN DEFINITION
+    .bss    REF_ZEIT, 2     ; Speichert Referenzzeit
+    .bss    LETZTE_ZEIT, 2  ; Speichert Zeitstempel
+    .bss    MENUE_POS, 1    ; Cursorposition 1-4
+    
+    ; Ergebnisse
+    .bss    SCORE_Takt, 1 ; Punkte Takt
+    .bss    SCORE_Reaktion, 1 ; Punkte Reaktionszeit
+    
+    ; Temp Variablen
+    .bss    RUNDEN_NR, 1    ; Zähler für Runden
+    .bss    GESAMT_PUNKTE, 2; Summe aller Punkte
+    .bss    GUTE_TREFFER, 1 ; Zähler gute Treffer
+    .bss    ZUFALLS_SEED, 2 ; Startwert Zufall
+    .bss    RISIKO_LEVEL, 1 ; Diagnose Ergebnis
+
+    ; Physik Variablen (unwichtig)
+    .bss    P1_POS, 1       ; Position P1
+    .bss    P2_POS, 1       ; Position P2
+    .bss    P1_RICHTUNG, 1  ; Richtung P1
+    .bss    P2_RICHTUNG, 1  ; Richtung P2
+
+; SYSTEM START
+Start:
+    MOV.B   #1, &MENUE_POS  ; Menü auf 1 setzen
+    MOV.B   #0, &SCORE_Takt ; Score reset
+    MOV.B   #0, &SCORE_Reaktion ; Score reset
+    mov.w   #1234, &ZUFALLS_SEED ; Zufall initialisieren
+    JMP     Hauptmenue      ; Zum Menü
+
+ZumMenue:
+    JMP     Hauptmenue      ; Rücksprung Label
+
+; HAUPTMENÜ LOGIK
+Hauptmenue:
+    INC.W   &ZUFALLS_SEED   ; Zufall hochzählen
+
+    MOV.B   &MENUE_POS, R5  ; Position laden
+    CMP.B   #1, R5          ; Ist es 1?
+    JEQ     ZeigeM1         ; Ja -> M1
+    CMP.B   #2, R5          ; Ist es 2?
+    JEQ     ZeigeM2         ; Ja -> M2
+    CMP.B   #3, R5          ; Ist es 3?
+    JEQ     ZeigeM3         ; Ja -> M3
+    JMP     ZeigeM4         ; Sonst -> M4
+
+ZeigeM1: MOV.B #1, &33       ; LED 1 an
+         JMP WarteMenue     ; Warten
+ZeigeM2: MOV.B #2, &33       ; LED 2 an
+         JMP WarteMenue     
+ZeigeM3: MOV.B #4, &33       ; LED 3 an
+         JMP WarteMenue     
+ZeigeM4: MOV.B #8, &33       ; LED 4 an
+         JMP WarteMenue    
+
+WarteMenue:
+    MOV     #20000, R15     ; Zeit für LED an (einfacher als sleep, weil mehr kontrolle)
+MenueLoop:
+    testBtn4                ; Knopf 4 gedrückt?
+    JZ      MenueRechts       ; Ja -> Rechts
+    testBtn3                ; Knopf 3 gedrückt?
+    JZ      MenueLinks     
+    testBtn1                ; Knopf 1 gedrückt?
+    JZ      MenueAuswahl    
+    DEC     R15             ; Zeit runterzählen
+    JNZ     MenueLoop       
+    
+    MOV.B   #0, &33         ; LED aus
+    MOV     #10000, R15     ; Zeit für LED aus
+MenueDunkel:
+    testBtn4                ; Knopf 4 prüfen
+    JZ      MenueRechts       ; Ja -> Hoch
+    testBtn3                ; Knopf 3 prüfen
+    JZ      MenueLinks    
+    testBtn1                ; Knopf 1 prüfen
+    JZ      MenueAuswahl    
+    DEC     R15             ; Zeit runterzählen
+    JNZ     MenueDunkel     
+    JMP     Hauptmenue      ; Wiederholen
+
+MenueRechts:
+    CMP.B   #4, &MENUE_POS  ; Max erreicht?
+    JEQ     MenueReload     ; Ja -> Reload
+    INC.B   &MENUE_POS      ; Nein -> Pos +1
+    JMP     MenueReload
+MenueLinks:
+    CMP.B   #1, &MENUE_POS  ; Min erreicht?
+    JEQ     MenueReload     ; Ja -> Reload
+    DEC.B   &MENUE_POS      ; Nein -> Pos -1
+    JMP     MenueReload
+MenueReload:
+    MOV.B   #0, &33         ; LED aus
+    sleep                   ; Kurz warten (sleep past von Zeit dauer)
+    JMP     Hauptmenue
+
+MenueAuswahl:
+    MOV.B   #255, &33       ; LED flash
+    sleep        
+    MOV.B   #0, &33
+    sleep            
+    
+    CMP.B   #1, &MENUE_POS  ; Menü 1?
+    JEQ     StartTakt   ; Start Takt
+    CMP.B   #2, &MENUE_POS  ; Menü 2?
+    JEQ     StartReaktion     ; Start Reaktion
+    CMP.B   #3, &MENUE_POS  ; Menü 3?
+    JEQ     StartPhysik     ; Start Physik
+    JMP     StartDiagnose   ; Sonst Diagnose
+
+; MODUS 1: Takt
+StartTakt:
+    MOV.W   #0, &REF_ZEIT   ; Referenz 0
+    MOV.B   #0, &GUTE_TREFFER ; Treffer 0
+    MOV.B   #0, &RUNDEN_NR  ; Runden 0
+
+    MOV.B   #1, &33         ; LED 1 an
+    sleep                   
+    MOV.B   #0, &33         ; LED aus
+
+    ; Lernphase Start
+WarteAufErstenTap:
+    testBtn1                ; Knopf 1?
+    JZ      HabeErstenTap   ; Ja -> Weiter
+    testBtn2                ; Knopf 2?
+    JZ      ZumMenue        ; Ja -> Exit
+    JMP     WarteAufErstenTap 
+
+HabeErstenTap:
+    MOV.B   #255, &33       ; Blitz an
+    MOV     #500, R15       ; Kurze Zeit
+d1: DEC     R15             ; Zählen
+    JNZ     d1              ; Loop
+    MOV.B   #0, &33         ; Blitz aus
+Wr1:testBtn1                ; Loslassen?
+    JZ      Wr1             ; Warten
+
+    MOV     #0, R14         ; Timer Start
+LernSchleife:
+    INC     R14             ; Timer ++
+    MOV     #100, R15       ; Delay
+dl1:DEC     R15             ; Delay Loop
+    JNZ     dl1         
+    testBtn1                ; Zweiter Tap?
+    JZ      HabeZweitenTap  ; Ja -> Weiter
+    testBtn2                ; Abbruch?
+    JZ      ZumMenue        ; Ja -> Exit
+    CMP     #60000, R14     ; Timeout?
+    JHS     ZumMenue        ; Ja -> Exit
+    JMP     LernSchleife    ; Weiter zählen
+
+HabeZweitenTap:
+    MOV     R14, &REF_ZEIT  ; Zeit speichern
+    MOV.B   #255, &33       ; Blitz an
+    MOV     #500, R15       ; Zeit
+d2: DEC     R15            
+    JNZ     d2             
+    MOV.B   #0, &33        
+Wr2:testBtn1                ; Loslassen?
+    JZ      Wr2             ; Warten
+
+    ; Testphase Start
+MessSchleife:
+    MOV     #0, R14         ; Timer Reset
+ZaehlSchleife:
+    INC     R14             ; Timer ++
+    MOV     #100, R15       ; Delay
+dl3:DEC     R15            
+    JNZ     dl3
+    
+    testBtn1                ; Tap?
+    JZ      AnalysiereTap   ; Ja -> Analyse
+    testBtn2
+    JZ      ZumMenue   
+    
+    CMP     #60000, R14     ; Timeout?
+    JHS     ZumMenue        ; Ja -> Exit
+    JMP     ZaehlSchleife   ; Weiter
+
+AnalysiereTap:
+    MOV     R14, R12        ; Zeit holen
+    SUB     &REF_ZEIT, R12  ; Differenz
+    
+    CMP     #0, R12         ; Negativ?
+    JGE     AbsolutWert     ; Nein -> Weiter
+    INV     R12             ; Ja -> Invertieren
+    INC     R12             ; +1
+AbsolutWert:
+    
+    CLR     R10             ; LED Maske 0
+    CMP     #200, R12       ; Sehr gut?
+    JLO     TrefferPerfekt
+    CMP     #600, R12       ; Gut?
+    JLO     TrefferGut
+    CMP     #1200, R12      ; Okay?
+    JLO     TrefferOkay
+    
+    MOV.B   #129, R10       ; Schlecht
+    JMP     ZeigeTreffer    ; Anzeigen
+
+TrefferPerfekt:
+    MOV.B   #24, R10        ; Grün Mitte
+    ADD.B   #2, &GUTE_TREFFER ; +2 Punkte
+    JMP     ZeigeTreffer    ; Anzeigen
+TrefferGut:
+    MOV.B   #60, R10        ; Grün Breit
+    ADD.B   #1, &GUTE_TREFFER ; +1 Punkt
+    JMP     ZeigeTreffer    ; Anzeigen
+TrefferOkay:
+    MOV.B   #126, R10       ; Gelb
+    JMP     ZeigeTreffer    ; Anzeigen
+
+ZeigeTreffer:
+    MOV.B   R10, &33        ; LEDs an
+    MOV     #5000, R15      ; Zeit
+HalteErgebnis:
+    DEC     R15             ; Zählen
+    JNZ     HalteErgebnis   ; Loop
+    MOV.B   #0, &33
+    
+Wr3:testBtn1                ; Loslassen?
+    JZ      Wr3             ; Warten
+
+    INC.B   &RUNDEN_NR      ; Runde ++
+    CMP.B   #8, &RUNDEN_NR  ; Ende?
+    JEQ     BerechneTaktScore
+    JMP     MessSchleife
+
+BerechneTaktScore:
+    MOV.B   &GUTE_TREFFER, R13 ; Punkte holen
+    RRA     R13             ; Durch 2
+    CALL    #KonvertiereZahlZuLeds ; Umwandeln
+    MOV.B   R10, &SCORE_Takt ; Speichern
+    CALL    #EndeAnimation  ; Animation
+    JMP     ZumMenue        ; Ende
+
+; MODUS 2: Reaktion
+StartReaktion:
+    MOV.B   #0, &RUNDEN_NR  ; Reset Runden
+    MOV.W   #0, &GESAMT_PUNKTE ; Reset Punkte
+    
+    MOV.B   #24, &33        ; Intro LED
+    MOV     #5000, R15      
+    CALL    #WarteKurz
+    MOV.B   #0, &33
+
+NaechsteRunde:
+    INC.B   &RUNDEN_NR      ; Runde ++
+    
+    MOV     #20000, R15     ; Basiszeit
+    CALL    #WarteMitAbbruch ; Warten
+    
+    MOV.B   &RUNDEN_NR, R13 ; Rundenzeit
+VerzoegerungRunde:
+    MOV     #10000, R15     ; Zeitblock
+    CALL    #WarteMitAbbruch ; Warten
+    DEC     R13             ; Zählen
+    JNZ     VerzoegerungRunde ; Loop
+    
+    MOV     &ZUFALLS_SEED, R14 ; Zufall holen
+    AND     #03h, R14       ; Maskieren
+    ADD     #1, R14         ; +1
+VerzoegerungZufall:
+    MOV     #15000, R15     ; Zeitblock
+    CALL    #WarteMitAbbruch ; Warten
+    DEC     R14             ; Zählen
+    JNZ     VerzoegerungZufall ; Loop
+    
+    testBtn1                ; Zu früh?
+    JZ      KomplettFalsch       ; Ja -> Strafe
+
+    MOV.B   #255, &33       ; Licht AN
+    MOV     #0, R14         ; Timer 0
+    
+MesseReaktion:
+    INC     R14             ; Timer ++
+    MOV     #300, R15       ; Delay
+DlyMs:
+    DEC     R15             ; Zählen
+    JNZ     DlyMs           ; Loop
+
+    testBtn1                ; Gedrückt?
+    JZ      RundeFertig     ; Ja
+    testBtn2                ; Abbruch?
+    JZ      ZumMenue        ; Ja
+    CMP     #5000, R14      ; Timeout?
+    JHS     ZuLangsam       ; Ja
+    JMP     MesseReaktion     ; Weiter
+
+RundeFertig:
+    ADD.W   R14, &GESAMT_PUNKTE ; Addieren
+    MOV.B   #0, &33         ; Aus
+WrRef:
+    testBtn1                ; Loslassen?
+    JZ      WrRef           ; Warten
+    
+    MOV     #20000, R15     ; Pause
+    CALL    #WarteKurz      ; Warten
+
+    CMP.B   #5, &RUNDEN_NR  ; 5 Runden?
+    JEQ     BerechneReaktionScore ; Ja
+    JMP     NaechsteRunde   ; Nein
+
+BerechneReaktionScore:
+    CLR     R10             ; Reset
+    CMP     #1000, &GESAMT_PUNKTE ; < 1s?
+    JLO     Rang1
+    CMP     #1500, &GESAMT_PUNKTE ; < 1.5s?
+    JLO     Rang2
+    CMP     #2500, &GESAMT_PUNKTE ; < 2.5s?
+    JLO     Rang3
+    MOV.B   #1, R10         ; Schlecht
+    JMP     SpeicherReaktion  ; Speichern
+    
+Rang1: MOV.B #255, R10      ; Perfekt
+       JMP SpeicherReaktion
+Rang2: MOV.B #63, R10       ; Gut
+       JMP SpeicherReaktion
+Rang3: MOV.B #7, R10        ; Okay
+
+SpeicherReaktion:
+    MOV.B   R10, &SCORE_Reaktion ; Speichern
+    CALL    #EndeAnimation
+    JMP     ZumMenue
+
+KomplettFalsch:
+    MOV.B   #129, &33       ; Fehler LED
+    MOV     #20000, R15     ; Zeit
+    CALL    #WarteKurz      ; Warten
+    JMP     StartReaktion     ; Neustart
+
+ZuLangsam:
+    MOV.B   #0, &33         ; Aus
+    MOV     #20000, R15
+    CALL    #WarteKurz
+    JMP     StartReaktion     ; Neustart
+
+WarteMitAbbruch:
+LoopWmA:
+    testBtn2                ; Abbruch?
+    JZ      SpringRaus
+    DEC     R15             ; Zählen
+    JNZ     LoopWmA         ; Loop
+    RET
+SpringRaus:
+    JMP     ZumMenue
+
+; MODUS 3: PHYSIK
+StartPhysik:
+    MOV.B   #01h, &P1_POS   
+    MOV.B   #00h, &P1_RICHTUNG 
+    MOV.B   #80h, &P2_POS   
+    MOV.B   #01h, &P2_RICHTUNG 
+PhysikLoop:
+    MOV.B   &P1_POS, R15    
+    BIS.B   &P2_POS, R15   
+    MOV.B   R15, &33      
+    MOV     #5000, R15    
+PhyDly:
+    testBtn2             
+    JZ      ZumMenue      
+    DEC     R15            
+    JNZ     PhyDly          
+    
+    CMP.B   #0, &P1_RICHTUNG 
+    JEQ     BewegP1R        
+    RRA.B   &P1_POS        
+    JMP     CheckP1        
+BewegP1R:
+    RLA.B   &P1_POS        
+CheckP1:
+    CMP.B   #0, &P1_POS     
+    JEQ     ResetP1         
+    CMP.B   #128, &P1_POS   
+    JEQ     SetP1L         
+    CMP.B   #1, &P1_POS   
+    JEQ     SetP1R          
+    JMP     BewegP2 
+SetP1L: MOV.B #1, &P1_RICHTUNG 
+        JMP BewegP2      
+SetP1R: MOV.B #0, &P1_RICHTUNG
+        JMP BewegP2        
+ResetP1:MOV.B #1, &P1_POS   
+        MOV.B #0, &P1_RICHTUNG 
+
+BewegP2:
+    CMP.B   #0, &P2_RICHTUNG 
+    JEQ     BewegP2R      
+    RRA.B   &P2_POS        
+    JMP     CheckP2        
+BewegP2R:
+    RLA.B   &P2_POS        
+CheckP2:
+    CMP.B   #128, &P2_POS   
+    JEQ     SetP2L        
+    CMP.B   #1, &P2_POS  
+    JEQ     SetP2R        
+    JMP     KollisionPruefen 
+SetP2L: MOV.B #1, &P2_RICHTUNG
+        JMP KollisionPruefen 
+SetP2R: MOV.B #0, &P2_RICHTUNG 
+        JMP KollisionPruefen
+
+KollisionPruefen:
+    MOV.B   &P1_POS, R14   
+    CMP.B   &P2_POS, R14   
+    JEQ     TrefferPhysik   
+    JMP     PhysikLoop      
+
+TrefferPhysik:
+    MOV.B   #255, &33
+    MOV     #1000, R15   
+    CALL    #WarteKurz     
+    XOR.B   #1, &P1_RICHTUNG 
+    XOR.B   #1, &P2_RICHTUNG 
+    CMP.B   #0, &P1_RICHTUNG 
+    JEQ     SchiebP1     
+    RRA.B   &P1_POS       
+    RLA.B   &P2_POS      
+    JMP     PhysikLoop  
+SchiebP1:
+    RLA.B   &P1_POS        
+    RRA.B   &P2_POS        
+    JMP     PhysikLoop    
+
+; MODUS 4: NEURO-DIAGNOSE
+StartDiagnose:
+    MOV     #0, R12         ; Summe 0
+    
+    MOV.B   &SCORE_Takt, R13 ; Takt laden
+    CALL    #ZaehleBits     ; Bits zählen
+    ADD     R14, R12
+    
+    MOV.B   &SCORE_Reaktion, R13 ; Reaktion laden
+    CALL    #ZaehleBits     ; Bits zählen
+    ADD     R14, R12
+    
+    MOV     #16, R11        ; Max Punkte
+    SUB     R12, R11        ; Differenz
+    RRA     R11             ; Durch 2
+    
+    CMP.B   #0, R11         ; Ist 0?
+    JNZ     SpeichereRisiko
+    MOV.B   #1, R11         ; Min 1 LED an(sonst villeicht als Fehler interpretiert)
+
+SpeichereRisiko:
+    MOV.B   R11, &RISIKO_LEVEL
+
+StartAnimation:
+    MOV     #3, R5          ; 3x Loop
+ScanLoop:
+    MOV.B   #1, R10         ; Startbit
+ScanInner:
+    MOV.B   R10, &33        ; Anzeigen
+    MOV     #1500, R15      ; Delay
+ScanDly: DEC R15            ; Zählen
+    JNZ     ScanDly         ; Loop
+    RLA.B   R10             ; Schieben
+    JNC     ScanInner       ; Weiter
+    DEC     R5              ; Loop --
+    JNZ     ScanLoop        ; Weiter
+
+    MOV.B   #0, &33         ; Aus
+    MOV     #20000, R15     ; Zeit
+    CALL    #WarteKurz      ; Warten
+
+    CMP.B   #0, &RISIKO_LEVEL ; Level 0?
+    JEQ     ErgebnisAnzeigen ; Ja -> Zeigen
+    
+    MOV.B   &RISIKO_LEVEL, R5 ; Level laden
+    MOV.B   #0, R10         ; Maske 0
+    
+LadeBalken:
+    RLA.B   R10             ; Schieben
+    BIS.B   #1, R10         ; Bit setzen
+    
+    MOV.B   R10, &33
+    
+    MOV     #40000, R15     ; Langsam
+    CALL    #WarteKurz
+    
+    DEC     R5              ; Zählen
+    JNZ     LadeBalken      ; Loop
+    
+ErgebnisAnzeigen:
+    MOV.B   R10, &33        ; Ergebnis
+    
+    MOV     #5000, R15
+WarteErgebnis:
+    testBtn2                ; Abbruch?
+    JZ      ZumMenue
+    testBtn1                ; Neu?
+    JZ      StartDiagnose
+    DEC     R15             ; Zählen
+    JNZ     WarteErgebnis   ; Loop
+    JMP     ErgebnisAnzeigen ; Halten
+
+; Commands werden ab hier gecalled mit der in der technischen Dokumentation enthaltenen funktion
+
+ZaehleBits:
+    CLR     R14             ; Reset
+    CMP.B   #0, R13         ; Ist 0?
+    JZ      ZB_Ende         ; Ja -> Ende
+    MOV     #8, R15         ; 8 Bits
+ZB_Loop:
+    RRA.B   R13             
+    JNC     ZB_Next         
+    INC     R14             
+ZB_Next:
+    DEC     R15            
+    JNZ     ZB_Loop
+ZB_Ende:
+    RET                   
+
+EndeAnimation:
+    MOV     #3, R5
+AnimLoop:
+    MOV.B   #255, &33       ; Alle an
+    CALL    #WarteLang      ; Warten
+    MOV.B   #0, &33         ; Alle aus
+    CALL    #WarteLang      ; Warten
+    DEC     R5              ; Loop --
+    JNZ     AnimLoop        ; Weiter
+    RET                     ; Zurück
+
+WarteLang:
+    MOV     #10, R14        ; Außen
+OutL:
+    MOV     #0, R15         ; Innen
+InL:
+    DEC     R15             ; Zählen
+    JNZ     InL             ; Loop
+    DEC     R14             ; Zählen
+    JNZ     OutL            ; Loop
+    RET                     ; Zurück
+
+KonvertiereZahlZuLeds:
+    CLR     R10             ; Reset
+    CMP.B   #1, R13         ; < 1?
+    JLO     Cvd           
+    BIS.B   #1, R10         ; Bit 1
+    CMP.B   #2, R13         ; < 2?
+    JLO     Cvd          
+    BIS.B   #2, R10         ; Bit 2
+    CMP.B   #3, R13         ; < 3?
+    JLO     Cvd         
+    BIS.B   #4, R10         ; Bit 3
+    CMP.B   #4, R13         ; < 4?
+    JLO     Cvd        
+    BIS.B   #8, R10         ; Bit 4
+    CMP.B   #5, R13         ; < 5?
+    JLO     Cvd     
+    BIS.B   #16, R10        ; Bit 5
+    CMP.B   #6, R13         ; < 6?
+    JLO     Cvd         
+    BIS.B   #32, R10        ; Bit 6
+    CMP.B   #7, R13         ; < 7?
+    JLO     Cvd          
+    BIS.B   #64, R10        ; Bit 7
+    CMP.B   #8, R13         ; < 8?
+    JLO     Cvd         
+    BIS.B   #128, R10       ; Bit 8
+Cvd:
+    RET                   
+
+WarteKurz:
+    DEC     R15             ; Zählen
+    JNZ     WarteKurz       ; Loop
+    RET                 
+
+    .include vectors.include
